@@ -12,6 +12,45 @@ Search::Search(Mothership &mothership)
 {
 }
 
+int Search::signalStrength(
+    int robot,
+    const std::vector<int> &position,
+    const std::vector<std::vector<int>> &debrisByRobot) const
+{
+  const int robotCount = static_cast<int>(position.size());
+  const int neighbors[3] = {
+      robot,
+      (robot + 1) % robotCount,
+      (robot + robotCount - 1) % robotCount};
+
+  int total = 0;
+
+  // Check the robot's path and the paths on either side.
+  for (int i = 0; i < 3; ++i)
+  {
+    const int neighbor = neighbors[i];
+
+    // Avoid counting a path twice when there are only 1 or 2 robots.
+    if ((i > 0 && neighbor == robot) ||
+        (i == 2 && neighbor == neighbors[1]))
+    {
+      continue;
+    }
+
+    const std::vector<int> &found = debrisByRobot[neighbor];
+
+    // Debris positions are ordered because robots only move forward.
+    std::vector<int>::const_iterator first = std::lower_bound(
+        found.begin(), found.end(), position[robot] - SIGNAL_RANGE);
+    std::vector<int>::const_iterator last = std::upper_bound(
+        first, found.end(), position[robot] + SIGNAL_RANGE);
+
+    total += static_cast<int>(last - first);
+  }
+
+  return total;
+}
+
 SearchResult Search::findShipwreck()
 {
   /* TOY APPROACH - Depth First Search - (CHANGE OR REPLACE) */
@@ -29,61 +68,111 @@ SearchResult Search::findShipwreck()
     position[robot] = mothership.getRobotPosition(robot);
   }
 
-  // Give each robot a turn before starting the next round.
+  // Store discovered debris by robot. Each robot finds it in segment order.
+  std::vector<std::vector<int>> debrisByRobot(robotCount);
+
+  // Choose the next robot based on known debris and search progress.
   const int BATCH_SIZE = 2000;
-  bool hasUnfinishedPath = true;
+  int nextLargeRobot = 0;
 
-  while (hasUnfinishedPath)
+  while (true)
   {
-    hasUnfinishedPath = false;
+    int selected = -1;
+    int bestSignal = -1;
 
-    // Visit every robot that still has a reachable path ahead.
-    for (int robot = 0; robot < robotCount; ++robot)
+    if (robotCount > 1000)
     {
-      const int lastSegment = safeEnd[robot];
-
-      if (position[robot] >= lastSegment)
+      // Search large numbers of robots sequentially for better runtime.
+      while (nextLargeRobot < robotCount &&
+             position[nextLargeRobot] >= safeEnd[nextLargeRobot])
       {
-        continue;
+        ++nextLargeRobot;
       }
 
-      hasUnfinishedPath = true;
-
-      // Switching costs 200 ticks, so keep the active robot if possible.
-      if (mothership.getActiveRobot() != robot)
+      if (nextLargeRobot < robotCount)
       {
-        mothership.switchToRobot(robot);
+        selected = nextLargeRobot;
+      }
+    }
+    else
+    {
+      // Prefer nearby debris. Break ties by choosing the least
+      // advanced robot so every reachable path is eventually searched.
+      for (int robot = 0; robot < robotCount; ++robot)
+      {
+        if (position[robot] >= safeEnd[robot])
+        {
+          continue;
+        }
+
+        const int signal =
+            signalStrength(robot, position, debrisByRobot);
+
+        if (selected == -1 ||
+            signal > bestSignal ||
+            (signal == bestSignal &&
+             position[robot] < position[selected]))
+        {
+          selected = robot;
+          bestSignal = signal;
+        }
+      }
+    }
+
+    // Stop only when every reachable path is finished.
+    if (selected == -1)
+    {
+      break;
+    }
+
+    // Avoid paying the switching cost when this robot is already active.
+    if (mothership.getActiveRobot() != selected)
+    {
+      mothership.switchToRobot(selected);
+    }
+
+    // Check a promising path again sooner after driving it.
+    int batchEnd;
+
+    if (robotCount > 1000)
+    {
+      batchEnd = safeEnd[selected];
+    }
+    else
+    {
+      int batchLength = BATCH_SIZE;
+
+      if (bestSignal > 0)
+      {
+        batchLength = 500;
       }
 
-      // Use batches for typical cases; finish each path in the large case.
-      const int batchEnd =
-          robotCount > 1000
-              ? lastSegment
-              : std::min(lastSegment, position[robot] + BATCH_SIZE);
+      batchEnd = std::min(
+          safeEnd[selected],
+          position[selected] + batchLength);
+    }
 
-      // Drive up to the batch endpoint without crossing an abyss.
-      while (position[robot] < batchEnd)
+    // Drive in steps of at most 100 without passing the safe endpoint.
+    while (position[selected] < batchEnd)
+    {
+      const int safeDistance = batchEnd - position[selected];
+      DriveResult result = mothership.driveActiveRobot(
+          std::min(MAX_SEGMENTS_PER_DRIVE, safeDistance));
+
+      position[selected] += result.segmentsMoved;
+
+      if (result.reason == DriveStopReason::ShipwreckFound)
       {
-        const int safeDistance = batchEnd - position[robot];
+        return SearchResult{
+            true,
+            Location{selected, position[selected]}};
+      }
 
-        DriveResult result = mothership.driveActiveRobot(
-            std::min(MAX_SEGMENTS_PER_DRIVE, safeDistance));
-
-        // Debris or the wreck may stop a drive early.
-        position[robot] += result.segmentsMoved;
-
-        if (result.reason == DriveStopReason::ShipwreckFound)
-        {
-          return SearchResult{
-              true,
-              Location{robot, position[robot]}};
-        }
-
-        // Record debris for the signal-based decision in step four.
-        if (result.reason == DriveStopReason::DebrisFound)
-        {
-          seafloorSurvey.recordDebris({robot, position[robot]});
-        }
+      if (result.reason == DriveStopReason::DebrisFound)
+      {
+        // The new clue may change which robot we should drive next.
+        debrisByRobot[selected].push_back(position[selected]);
+        break;
       }
     }
   }

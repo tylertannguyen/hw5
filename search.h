@@ -24,6 +24,12 @@ private:
 
   SeafloorSurvey seafloorSurvey; // OPTIONAL
 
+  // Count known debris near this robot and its neighboring paths.
+  int signalStrength(
+      int robot,
+      const std::vector<int> &position,
+      const std::vector<std::vector<int>> &debrisByRobot) const;
+
   // int robotsExplored = 0; // EXAMPLE
   // RobotSelector robotSelector; // EXAMPLE
 
