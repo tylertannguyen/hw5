@@ -3,7 +3,7 @@
  */
 
 #include "search.h"
-
+#include <vector>
 #include <algorithm>
 
 Search::Search(Mothership &mothership)
@@ -16,25 +16,16 @@ SearchResult Search::findShipwreck()
 {
   /* TOY APPROACH - Depth First Search - (CHANGE OR REPLACE) */
   const std::vector<Location> &abysses = mothership.getAbysses();
+  const int robotCount = mothership.getRobotCount();
+  std::vector<int> safeEnd(robotCount, TETHER_LENGTH);
+  // Move each endpoint to just before that robot's first abyss
+  for (const Location& abyss : mothership.getAbysses()) {
+    safeEnd[abyss.robot] = std::min(safeEnd[abyss.robot], abyss.segment - 1);
+}
+  // Search each robot's reachable path.
   for (int robot = 0; robot < mothership.getRobotCount(); ++robot)
   {
-    bool hasAbyss = false;
-    int abyssSegment = 0;
-    for (const Location &abyss : abysses)
-    {
-      if (abyss.robot == robot)
-      {
-        hasAbyss = true;
-        abyssSegment = abyss.segment;
-        break;
-      }
-    }
-
-    int lastSegment = TETHER_LENGTH;
-    if (hasAbyss)
-    {
-      lastSegment = std::min(TETHER_LENGTH, abyssSegment - 1);
-    }
+    const int lastSegment = safeEnd[robot];
 
     if (mothership.getRobotPosition(robot) >= lastSegment)
     {
