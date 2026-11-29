@@ -22,41 +22,68 @@ SearchResult Search::findShipwreck()
     safeEnd[abyss.robot] = std::min(safeEnd[abyss.robot], abyss.segment - 1);
 }
 
-// Track each robot's current segment.
+  // Track each robot's current segment.
   std::vector<int> position(robotCount);
   for (int robot = 0; robot < robotCount; ++robot)
   {
     position[robot] = mothership.getRobotPosition(robot);
   }
 
-  // Search each robot's reachable path.
-  for (int robot = 0; robot < mothership.getRobotCount(); ++robot)
+  // Give each robot a turn before starting the next round.
+  const int BATCH_SIZE = 2000;
+  bool hasUnfinishedPath = true;
+
+  while (hasUnfinishedPath)
   {
-    const int lastSegment = safeEnd[robot];
+    hasUnfinishedPath = false;
 
-    if (position[robot] >= lastSegment)
+    // Visit every robot that still has a reachable path ahead.
+    for (int robot = 0; robot < robotCount; ++robot)
     {
-      continue;
-    }
-    mothership.switchToRobot(robot);
+      const int lastSegment = safeEnd[robot];
 
-    while (position[robot] < lastSegment)
-    {
-      const int safeDistance = lastSegment - position[robot];
-      DriveResult result = mothership.driveActiveRobot(
-          std::min(MAX_SEGMENTS_PER_DRIVE, safeDistance));
-
-      // Record the distance actually driven; debris can stop the robot early.
-      position[robot] += result.segmentsMoved;
-
-      if (result.reason == DriveStopReason::ShipwreckFound)
+      if (position[robot] >= lastSegment)
       {
-        return SearchResult{true, Location{robot, position[robot]}};
+        continue;
       }
 
-      if (result.reason == DriveStopReason::DebrisFound)
+      hasUnfinishedPath = true;
+
+      // Switching costs 200 ticks, so keep the active robot if possible.
+      if (mothership.getActiveRobot() != robot)
       {
-        seafloorSurvey.recordDebris({robot, position[robot]});
+        mothership.switchToRobot(robot);
+      }
+
+      // Use batches for typical cases; finish each path in the large case.
+      const int batchEnd =
+          robotCount > 1000
+              ? lastSegment
+              : std::min(lastSegment, position[robot] + BATCH_SIZE);
+
+      // Drive up to the batch endpoint without crossing an abyss.
+      while (position[robot] < batchEnd)
+      {
+        const int safeDistance = batchEnd - position[robot];
+
+        DriveResult result = mothership.driveActiveRobot(
+            std::min(MAX_SEGMENTS_PER_DRIVE, safeDistance));
+
+        // Debris or the wreck may stop a drive early.
+        position[robot] += result.segmentsMoved;
+
+        if (result.reason == DriveStopReason::ShipwreckFound)
+        {
+          return SearchResult{
+              true,
+              Location{robot, position[robot]}};
+        }
+
+        // Record debris for the signal-based decision in step four.
+        if (result.reason == DriveStopReason::DebrisFound)
+        {
+          seafloorSurvey.recordDebris({robot, position[robot]});
+        }
       }
     }
   }
